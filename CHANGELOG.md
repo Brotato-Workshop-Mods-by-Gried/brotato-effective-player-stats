@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased] – First release
+## [1.0.0] - 2026-12-06 – First release
 
 - Effective Player Stats tab (through Tab Manager): solo tab button with the
   game's Brotato icon, co-op page per player.

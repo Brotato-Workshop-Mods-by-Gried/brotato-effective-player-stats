@@ -1,7 +1,7 @@
 {
 	"name": "EffectivePlayerStats",
 	"namespace": "GriEd",
-	"version_number": "0.1.0",
+	"version_number": "1.0.0",
 	"description": "Adds an Effective Player Stats tab to the stats panel: what your stats actually mean for you and your run (shop tier chances from your Luck, effective HP, damage taken, HP per second, harvesting growth, material value, consumable and crate chances, enemy scaling, curse and evolution). Requires Tab Manager.",
 	"website_url": "",
 	"dependencies": ["GriEd-TabManager"],
