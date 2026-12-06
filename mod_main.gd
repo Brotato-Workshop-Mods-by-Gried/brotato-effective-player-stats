@@ -1,6 +1,6 @@
 extends Node
 
-# Effective Player Stats for Brotato (1.2.0.4)
+# Effective Player Stats for Brotato (1.2.0.4, 1.2.0.5 / 1.2.0.6)
 # Adds a tab (through Tab Manager, SCOPE_PLAYER) with derived stats per player:
 # what the raw numbers on Primary / Secondary actually mean. Solo: tab button
 # with the game's Brotato icon; co-op: a carousel page per player.

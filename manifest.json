@@ -2,14 +2,14 @@
 	"name": "EffectivePlayerStats",
 	"namespace": "GriEd",
 	"version_number": "0.1.0",
-	"description": "Adds an Effective Player Stats tab to the stats panel: what your raw stats actually mean (effective HP, damage taken, HP per second, harvesting growth, all hits of a shot with pierce and bounce, melee attacks per second and crowd damage). Requires Tab Manager.",
+	"description": "Adds an Effective Player Stats tab to the stats panel: what your stats actually mean for you and your run (shop tier chances from your Luck, effective HP, damage taken, HP per second, harvesting growth, material value, consumable and crate chances, enemy scaling, curse and evolution). Requires Tab Manager.",
 	"website_url": "",
 	"dependencies": ["GriEd-TabManager"],
 	"extra": {
 		"godot": {
 			"authors": ["GriEd"],
 			"optional_dependencies": [],
-			"compatible_game_version": ["1.2.0.4"],
+			"compatible_game_version": ["1.2.0.4", "1.2.0.5", "1.2.0.6"],
 			"compatible_mod_loader_version": ["6.3.0"],
 			"incompatibilities": [],
 			"load_before": [],

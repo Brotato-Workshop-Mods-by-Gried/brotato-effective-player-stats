@@ -2,13 +2,18 @@ extends Reference
 
 # Computes the rows of the Effective Player Stats tab for one player.
 #
-# Rule: only real game data. Values come from the game's own functions
-# (Utils.get_stat / get_capped_stat, RunData.get_armor_coef /
-# get_hp_regeneration_timer / get_player_max_health, WeaponData.get_current_stats,
-# MeleeWeaponStats.get_cooldown_value). Where the game only has a formula
-# inline (player_projectile.gd, main.gd), it is mirrored with the same inputs
+# Rule: only real game data. Values come from the game's own functions and
+# data (Utils.get_stat / get_capped_stat, RunData.get_armor_coef /
+# get_hp_regeneration_timer / get_player_max_health, ItemService._tiers_data,
+# the enemies' *_stats.tres, the curse / evolution scene behaviors). Where the
+# game only has a formula inline (main.gd, entity_service.gd,
+# item_service.gd › get_tier_from_wave), it is mirrored with the same inputs
 # and the same expression; the source is named above each function.
-# Checked against game 1.2.0.4.
+# Checked against game 1.2.0.5 / 1.2.0.6.
+#
+# Scope of this version: the player's own and the shared (run) stats, no
+# damage of weapons or effects (weapon sections, explosions, burning come in a
+# later version; the code is in the mod's Git history).
 #
 # compute(player_index) returns:
 #   { sections = [section, ...] }
@@ -18,18 +23,14 @@ extends Reference
 #   tip     = { formula, numbers, lines = [bbcode] }
 #
 # Co-op: every row is a value of this player alone. Rows the game builds from
-# all players (team values) have scope EPS_ROW_TEAM and are left out in co-op.
+# all players (team values) have scope EPS_ROW_TEAM and are left out in co-op
+# (the Co-op Stats mod shows those for the team).
 
 const EPS_MULT := "×"
-const EPS_ARROW := "→"
 
 const EPS_ROW_PLAYER := 0
 const EPS_ROW_TEAM := 1
 
-# Fixed example crowd for the melee Crowd row. Not a game value: the game has
-# no limit on enemies per melee attack (weapon.gd › _hit_count_by_attack_id
-# only counts them).
-const EPS_CROWD := 10
 # player.tscn › LifestealTimer.wait_time (one heal, then this pause).
 const EPS_LIFESTEAL_PAUSE := 0.1
 # main.gd › spawn_loot: material drop chance.
@@ -37,6 +38,13 @@ const EPS_DROP_FULL_UNTIL_WAVE := 5     # current_wave < 5 → 100%
 const EPS_DROP_PER_WAVE := 0.015
 const EPS_DROP_MIN := 0.5
 const EPS_DROP_HORDE := 0.65
+
+const EPS_MAIN_SCRIPT := "res://main.gd"
+# The "standard enemy" of the Consumables section (base / item drop chance).
+const EPS_STANDARD_ENEMY_STATS := "res://entities/units/enemies/crash_zone/basic/baby_alien/baby_alien_stats.tres"
+# item_service.gd › TierData (columns of _tiers_data), fallback if not readable.
+const EPS_TIER_COLUMNS := { MIN_WAVE = 5, BASE_CHANCE = 6, WAVE_BONUS_CHANCE = 7, MAX_CHANCE = 8 }
+const EPS_TIER_NAMES := ["I", "II", "III", "IV"]
 
 const EPS_ICON_MAX_HP := "res://items/stats/max_hp.png"
 const EPS_ICON_ARMOR := "res://items/stats/armor.png"
@@ -46,49 +54,35 @@ const EPS_ICON_LIFESTEAL := "res://items/stats/lifesteal.png"
 const EPS_ICON_HARVESTING := "res://items/stats/harvesting.png"
 const EPS_ICON_SPEED := "res://items/stats/speed.png"
 const EPS_ICON_CRIT := "res://items/stats/crit_chance.png"
-const EPS_ICON_RANGED := "res://items/stats/ranged_damage.png"
-const EPS_ICON_MELEE := "res://items/stats/melee_damage.png"
-const EPS_ICON_RANGE := "res://items/stats/range.png"
-const EPS_ICON_ATTACK_SPEED := "res://items/stats/attack_speed.png"
+const EPS_ICON_LUCK := "res://items/stats/luck.png"
 const EPS_ICON_MATERIAL := "res://items/materials/material_0000.png"
-const EPS_ICON_PIERCE := "res://items/all/00_base_game/sharp_bullet/sharp_bullet_icon.png"
-const EPS_ICON_BOUNCE := "res://items/all/00_base_game/ricochet/ricochet_icon.png"
-const EPS_ICON_ON_CRIT := "res://dlcs/dlc_1/items/eyepatch/eyepatch_icon.png"
 const EPS_ICON_DAMAGE := "res://items/stats/percent_damage.png"
 const EPS_ICON_EVOLUTION := "res://items/stats/evolution.png"
 const EPS_ICON_BABY_ALIEN := "res://entities/units/enemies/crash_zone/basic/baby_alien/baby_alien.png"
 const EPS_ICON_MATERIAL_BAG := "res://items/materials/material_bag_icon.png"
-const EPS_ICON_DYNAMITE := "res://items/all/00_base_game/dynamite/dynamite_icon.png"
-const EPS_ICON_PLASTIC_EXPLOSIVE := "res://items/all/00_base_game/plastic_explosive/plastic_explosive_icon.png"
+const EPS_ICON_TREE := "res://entities/units/neutral/tree.png"
+const EPS_ICON_MAP := "res://dlcs/dlc_1/items/treasure_map/treasure_map_icon.png"
+const EPS_ICON_FRUIT := "res://items/consumables/fruit/fruit.png"
+const EPS_ICON_CRATE := "res://items/consumables/item_box/item_box.png"
 # Materials on the ground are a grey sprite tinted by gold.tscn's modulate.
 const EPS_MATERIAL_MODULATE := Color(0.46, 1, 0.46)
 
 const EPS_DLC_CURSE := "abyssal_terrors"
 const EPS_DLC_EVOLUTION := "primal_dread"
+# Per-system switches in Item Sets (game 1.2.0.5+), see _system_active().
+const EPS_SYSTEM_CURSE := "curse"
+const EPS_SYSTEM_EVOLUTION := "evolution"
 const EPS_CURSE_SCENE := "res://effect_behaviors/scenes/curse_scene_effect_behavior.tscn"
 const EPS_EVOLUTION_SCENE := "res://effect_behaviors/scenes/evolution_scene_effect_behavior.tscn"
 const EPS_CURSE_ENEMY_SCRIPT := "res://effect_behaviors/enemies/curse_enemy_effect_behavior.gd"
 const EPS_MECA_ENEMY_SCRIPT := "res://effect_behaviors/enemies/meca_enemy_effect_behavior.gd"
 
-# Item / character explosions by trigger (run_data.gd › handle_explode_effect,
-# player.gd › explode). `merged`: the game adds up every source of the trigger
-# into one explosion (chances summed, damage from RunData.get_explosions_damage).
-const EPS_EXPLOSION_TRIGGERS := [
-	{ key = "explode_on_death", unit = " /kill", what = "on kill", merged = true },
-	{ key = "explode_on_evolved_death", unit = " /evolved kill", what = "on evolved kill", merged = true },
-	{ key = "explode_on_overkill", unit = " /overkill", what = "on overkill", merged = true },
-	{ key = "explode_on_consumable", unit = " /consumable", what = "on consumable", merged = true },
-	{ key = "explode_on_consumable_burning", unit = " /consumable", what = "on consumable", merged = true },
-	{ key = "explode_on_hit", unit = " /hit taken", what = "when hit", merged = false },
-	{ key = "explode_when_below_hp", unit = " /hit taken", what = "when hit at low HP", merged = false },
-]
-
 const EPS_WHITE := Color(1, 1, 1)
-const EPS_GRAY := Color(0.65, 0.65, 0.65)
 
 var _p := 0
 var _wave := 1
 var _in_wave := false
+var _endless := 0.0        # RunData.get_endless_factor(_wave)
 var _green := Color(0, 1, 0)
 var _red := Color(1, 0, 0)
 var _icons := {}
@@ -104,8 +98,6 @@ var _evolved_chance := 0.0
 var _curse_gold := 0.33
 var _meca_color := Color("5b6ee1")
 var _mutant_color := Color("6abe30")
-# Explosion size multiplier (shared by the Explosions section and weapon rows).
-var _size_mult := 1.0
 
 
 func compute(player_index: int) -> Dictionary:
@@ -114,28 +106,31 @@ func compute(player_index: int) -> Dictionary:
 	# RunData.current_wave is raised when leaving the shop: between waves
 	# (level-up, shop) the next wave is current_wave + 1. End of run: the wave
 	# the run ended in.
-	if _in_wave or _on_end_run():
+	var end_run := _on_end_run()
+	if _in_wave or end_run:
 		_wave = RunData.current_wave
 	else:
 		_wave = RunData.current_wave + 1
+	_endless = RunData.get_endless_factor(_wave)
 	_read_colors()
 
 	var sections := []
 	sections.append(_section("DEFENSE", [_row_effective_hp_prepare(), _row_damage_taken(), _row_dodge()]))
 	sections.append(_section("HEALING", [_row_hp_regen(), _row_lifesteal(), _row_effective_healing()]))
-
-	var materials := [_row_harvesting(), _row_material_drops()]
-	sections.append(_section("MATERIALS", materials))
+	sections.append(_section("MATERIALS", [_row_harvesting(), _row_material_value(), _row_material_drops()]))
+	if not end_run:
+		sections.append(_section_shop())
+	sections.append(_section_consumables())
 
 	var caps := _cap_rows()
 	if not caps.empty():
 		sections.append(_section("CAPS", caps))
 
-	# Curse / evolution spawn rates are team values (the game averages every
-	# player's chance): solo only, like Material drops.
+	# Run values the game builds from every player: solo only.
 	if not RunData.is_coop_run:
-		var has_curse := _has_dlc(EPS_DLC_CURSE)
-		var has_evolution := _has_dlc(EPS_DLC_EVOLUTION)
+		sections.append(_section_enemies())
+		var has_curse := _system_active(EPS_SYSTEM_CURSE)
+		var has_evolution := _system_active(EPS_SYSTEM_EVOLUTION)
 		_curse_chance = 0.0
 		_evolved_chance = 0.0
 		if has_curse:
@@ -144,13 +139,6 @@ func compute(player_index: int) -> Dictionary:
 			sections.append(_section_evolution())
 		if has_curse and has_evolution:
 			sections.append(_section_cursed_and_evolved())
-
-	var explosions := _section_explosions()
-	if not explosions.empty():
-		sections.append(explosions)
-
-	for section in _weapon_sections():
-		sections.append(section)
 
 	# Team rows are hidden in co-op (with or without other mods).
 	var coop: bool = RunData.is_coop_run
@@ -168,7 +156,112 @@ func compute(player_index: int) -> Dictionary:
 	return { sections = result }
 
 
-# --- Defense ----------------------------------------------------------------------
+# --- Shop (tier chances) ---------------------------------------------------------------
+
+# item_service.gd › get_tier_from_wave. One random number, rolled from tier IV
+# down: IV if rand ≤ chance IV, else III if rand ≤ chance III, … Luck scales
+# only the wave part of each chance. The shop rolls with RunData.current_wave
+# (base_shop.gd › fill_shop_items), level-up upgrades with the level.
+# Own Luck only: a player value, also in co-op.
+func _section_shop() -> Dictionary:
+	var tiers = ItemService.get("_tiers_data")
+	if not (tiers is Array) or tiers.empty():
+		return _section("SHOP", [])
+	var cols := _tier_columns()
+	var wave: int = RunData.current_wave
+	var luck: float = Utils.get_stat(Keys.stat_luck_hash, _p) / 100.0
+
+	var with_luck := []
+	var without_luck := []
+	var wave_parts := []
+	for i in tiers.size():
+		var d = tiers[i]
+		var wave_base: float = max(0.0, ((wave - 1) - d[cols.MIN_WAVE]) * d[cols.WAVE_BONUS_CHANCE])
+		var wave_luck: float = wave_base * (1.0 + luck) if luck >= 0 else wave_base / (1.0 + abs(luck))
+		wave_parts.append(wave_base)
+		with_luck.append(min(d[cols.BASE_CHANCE] + wave_luck, d[cols.MAX_CHANCE]))
+		without_luck.append(min(d[cols.BASE_CHANCE] + wave_base, d[cols.MAX_CHANCE]))
+	var shares := _tier_shares(with_luck)
+	var shares_no_luck := _tier_shares(without_luck)
+
+	var luck_text: String
+	if luck >= 0:
+		luck_text = "× (1 + %s)" % _num(luck)
+	else:
+		luck_text = "÷ (1 + %s)" % _num(abs(luck))
+
+	var rows := []
+	for i in tiers.size():
+		var d = tiers[i]
+		var tier_name: String = EPS_TIER_NAMES[i] if i < EPS_TIER_NAMES.size() else str(i + 1)
+		var color: Color = _tier_color(i)
+		var row := _row("Tier %s" % tier_name, _pct(shares[i]), color, EPS_ICON_LUCK if i == 0 else "")
+		if i == 0:
+			row.tip.formula = "what the higher tiers leave"
+			row.tip.numbers = "100%% − %s = %s" % [_pct(1.0 - shares[0]), _c(_pct(shares[0]), color)]
+			row.tip.lines.append("For the shop after wave %d, rerolls included. Each item and weapon rolls its tier on its own." % wave)
+			row.tip.lines.append("Rolled from tier IV down with one random number: a higher tier takes its share first.")
+			row.tip.lines.append("Level-up upgrades use the same chances with your level instead of the wave.")
+			var reroll_line := _increase_tier_line()
+			if reroll_line != "":
+				row.tip.lines.append(reroll_line)
+		else:
+			var min_wave: int = int(d[cols.MIN_WAVE])
+			var per_wave: float = float(d[cols.WAVE_BONUS_CHANCE])
+			var max_chance: float = float(d[cols.MAX_CHANCE])
+			row.tip.formula = "min(%s, (wave − 1 − %d) × %s %s)" % [
+				_pct(max_chance), min_wave, _pct(per_wave), "× (1 + Luck)" if luck >= 0 else "÷ (1 + |Luck|)"]
+			row.tip.numbers = "min(%s, %s %s) = %s" % [_pct(max_chance), _pct(wave_parts[i]), luck_text, _pct(with_luck[i])]
+			if shares[i] < with_luck[i] - 0.00001:
+				row.tip.numbers += " → %s after the higher tiers" % _c(_pct(shares[i]), color)
+			if with_luck[i] >= max_chance - 0.00001 and max_chance > 0:
+				row.note = "max reached"
+			if wave_parts[i] <= 0:
+				row.tip.lines.append("Starts after wave %d." % (min_wave + 1))
+			row.tip.lines.append("Without your Luck: %s." % _pct(shares_no_luck[i]))
+		rows.append(row)
+	return _section("SHOP", rows)
+
+
+# Chance of each tier from the "rand ≤ chance" thresholds, rolled from the top.
+func _tier_shares(chances: Array) -> Array:
+	var shares := []
+	shares.resize(chances.size())
+	var covered := 0.0
+	for i in range(chances.size() - 1, -1, -1):
+		var top: float = clamp(max(covered, chances[i]), 0.0, 1.0)
+		shares[i] = top - covered
+		covered = top
+	return shares
+
+
+func _tier_columns() -> Dictionary:
+	var cols: Dictionary = EPS_TIER_COLUMNS.duplicate()
+	var script = ItemService.get_script()
+	if script != null:
+		var tier_data = script.get_script_constant_map().get("TierData")
+		if tier_data is Dictionary:
+			for key in cols.keys():
+				cols[key] = int(tier_data.get(key, cols[key]))
+	return cols
+
+
+# base_shop.gd › fill_shop_items: an item (e.g. Goldfish) raises the tier of
+# the next reroll once.
+func _increase_tier_line() -> String:
+	if not ("increase_tier_on_reroll_hash" in Keys):
+		return ""
+	var effects = RunData.get_player_effect(Keys.increase_tier_on_reroll_hash, _p)
+	if not (effects is Array) or effects.empty():
+		return ""
+	var effect = effects[0]
+	if not (effect is Array) or effect.size() < 2:
+		return ""
+	var source = ItemService.get_item_from_id(effect[0])
+	var source_name: String = tr(source.name) if source != null else "an item"
+	return "Next reroll: every tier +%s (%s, used up by the reroll)." % [_num(effect[1]), source_name]
+
+
 
 # Effective HP needs armor and dodge: compute those first, then the row.
 func _row_effective_hp_prepare() -> Dictionary:
@@ -609,493 +702,218 @@ func _section_cursed_and_evolved() -> Dictionary:
 	return _section("CURSED + EVOLVED", rows)
 
 
-# --- Explosions -----------------------------------------------------------------------
 
-# weapon_service.gd › init_base_stats / get_explosion_damage (Explosion damage is
-# added to Damage %), player_explosion.gd › set_area (size), run_data.gd ›
-# handle_explode_effect / get_explosions_damage, player.gd › explode.
-# Empty when the player has no explosion source and no Explosion stat.
-func _section_explosions() -> Dictionary:
-	var dmg_stat: float = Utils.get_stat(Keys.explosion_damage_hash, _p)
-	var size_stat: float = Utils.get_stat(Keys.explosion_size_hash, _p)
-	var pct_dmg: float = Utils.get_stat(Keys.stat_percent_damage_hash, _p)
-	_size_mult = max(0.1, 1.0 + size_stat / 100.0)
+# --- Materials: run values (solo only) ----------------------------------------------------
 
-	var source_rows := _item_explosion_rows()
-	var has_weapon := false
-	for weapon in RunData.get_player_weapons(_p):
-		if _weapon_exploding_effect(weapon) != null:
-			has_weapon = true
-			break
-	if source_rows.empty() and not has_weapon and dmg_stat == 0 and size_stat == 0:
-		return {}
-
-	var rows := []
-	var mult: float = 1.0 + pct_dmg / 100.0 + dmg_stat / 100.0
-	var row := _row("Explosion damage", EPS_MULT + _f2(mult), _col_sign(dmg_stat), EPS_ICON_DYNAMITE)
-	row.tip.formula = "explosion damage = damage × (1 + Damage + Explosion damage) · added to Damage %, not multiplied"
-	row.tip.numbers = "1 + %s%% + %s%% = %s (without it: %s%s)" % [
-		_num(pct_dmg), _num(dmg_stat), _c(EPS_MULT + _f2(mult), _col_sign(dmg_stat)), EPS_MULT, _f2(1.0 + pct_dmg / 100.0)]
-	row.tip.lines.append("Exploding weapons get it on every hit, not only on the blast: the game raises the whole weapon's damage.")
-	row.tip.lines.append("Item explosions get it too.")
-	rows.append(row)
-
-	row = _row("Explosion size", EPS_MULT + _f2(_size_mult), _col_sign(size_stat), EPS_ICON_PLASTIC_EXPLOSIVE)
-	row.tip.formula = "blast radius = base size × (1 + Explosion size), at least 0.1"
-	row.tip.numbers = "1 + %s%% = %s" % [_num(size_stat), _c(EPS_MULT + _f2(_size_mult), _col_sign(size_stat))]
-	row.tip.lines.append("Each source's own size is in its tooltip.")
-	rows.append(row)
-
-	var area: float = _size_mult * _size_mult
-	row = _row("Explosion area", EPS_MULT + _f2(area), _col_sign(size_stat), "")
-	row.tip.formula = "the ground a blast covers grows with the square of its size"
-	row.tip.numbers = "%s² = %s" % [_f2(_size_mult), _c(EPS_MULT + _f2(area), _col_sign(size_stat))]
-	rows.append(row)
-
-	for r in source_rows:
-		rows.append(r)
-	return _section("EXPLOSIONS", rows)
-
-
-# One row per item / character explosion trigger the player has.
-func _item_explosion_rows() -> Array:
-	var rows := []
-	for trigger in EPS_EXPLOSION_TRIGGERS:
-		var list = _effect_by_name(trigger.key, [])
-		if not (list is Array) or list.empty():
-			continue
-		var effects := []
-		for effect in list:
-			if effect != null and effect.get("stats") != null:
-				effects.append(effect)
-		if effects.empty():
-			continue
-		if trigger.merged:
-			rows.append(_merged_explosion_row(trigger, effects))
-		else:
-			for effect in effects:
-				rows.append(_single_explosion_row(trigger, effect))
-	return rows
-
-
-# run_data.gd › handle_explode_effect: all sources of the trigger explode as one.
-func _merged_explosion_row(trigger: Dictionary, effects: Array) -> Dictionary:
-	var chance := 0.0
-	for effect in effects:
-		chance += effect.chance
-	chance = min(1.0, chance)
-	var damage: int = RunData.get_explosions_damage(effects, _p)
-	var size: float = max(0.1, effects[0].scale * _size_mult)
-	var row := _explosion_source_row(effects, trigger, damage, chance)
-	row.tip.formula = "item explosion %s: Σ of each source's damage (as in its tooltip) × (1 + Damage + Explosion damage) · chances add up" % trigger.what
-	row.tip.numbers = "%d per blast · %s%s · size %s × %s = %s" % [
-		damage, _pct(chance), trigger.unit, _f2(effects[0].scale), _f2(_size_mult), _f2(size)]
-	if effects.size() > 1:
-		row.tip.lines.append("Several sources with this trigger explode together: one blast with their damage added up.")
+# main.gd › get_gold_value (enemy kills). Co-op averages every player's
+# %Materials: a team value.
+func _row_material_value() -> Dictionary:
+	var coop: float = CoopService.get_coop_materials_factor()   # 0 in solo
+	var avg: int = int(_effect_num(Keys.gold_drops_hash)) + int(_effect_num(Keys.enemy_gold_drops_hash))
+	var min_factor: float = float(_script_const(EPS_MAIN_SCRIPT, "MIN_GOLD_CHANCE", 0.5))
+	var total: float = max((1.0 + coop) * (1.0 + avg / 100.0), min_factor)
+	var color := _col_mult(total, true)
+	var row := _row("Material value", EPS_MULT + _f2(total), color, EPS_ICON_MATERIAL_BAG)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "1 + %%Materials, at least %d%%" % int(round(min_factor * 100))
+	row.tip.numbers = "1 + %s = %s" % [_num(avg / 100.0), _c(EPS_MULT + _f2(total), color)]
+	row.tip.lines.append("Value of each material a killed enemy drops.")
+	if _system_active(EPS_SYSTEM_CURSE) or _system_active(EPS_SYSTEM_EVOLUTION):
+		row.tip.lines.append("Cursed / evolved enemies add their own bonus on top.")
 	return row
 
 
-# player.gd › init_exploding_stats / explode: each source explodes on its own.
-func _single_explosion_row(trigger: Dictionary, effect) -> Dictionary:
-	var args = WeaponServiceInitStatsArgs.new()
-	args.effects = [ExplodingEffect.new()]
-	var stats = WeaponService.init_base_stats(effect.stats, _p, args)
-	var damage: int = stats.damage
-	if effect.has_method("get_additional_scaling_damage"):
-		damage += effect.get_additional_scaling_damage(_p)
-	var chance: float = clamp(effect.chance, 0.0, 1.0)
-	var size: float = max(0.1, effect.scale * _size_mult)
-	var row := _explosion_source_row([effect], trigger, damage, chance)
-	row.tip.formula = "explosion %s: the source's damage (as in its tooltip) × (1 + Damage + Explosion damage)" % trigger.what
-	row.tip.numbers = "%d per blast · %s%s · size %s × %s = %s" % [
-		damage, _pct(chance), trigger.unit, _f2(effect.scale), _f2(_size_mult), _f2(size)]
-	if effect.get("scale_with_missing_health") == true:
-		row.tip.lines.append("Damage grows with your missing HP (shown: now).")
-	return row
-
-
-func _explosion_source_row(effects: Array, trigger: Dictionary, damage: int, chance: float) -> Dictionary:
-	var names := []
-	var icon = null
-	for effect in effects:
-		var item = _source_item(effect)
-		if item == null:
-			continue
-		var item_name: String = tr(item.name)
-		if not item_name in names:
-			names.append(item_name)
-		if icon == null:
-			icon = item.get("icon")
-	var label: String = PoolStringArray(names).join(" + ") if not names.empty() else "Explosion %s" % trigger.what
-	var row := _row(label, "", EPS_WHITE, "")
-	row.icon = icon if icon != null else _icon(EPS_ICON_DYNAMITE)
-	row.value_parts = [
-		[str(damage), EPS_WHITE, false], [" /blast  ", EPS_GRAY, true],
-		[_pct(chance), EPS_WHITE, false], [trigger.unit, EPS_GRAY, true],
-	]
-	return row
-
-
-# The item or character an explosion effect comes from: its tracking_key is
-# the source's my_id (item_rip_and_tear, character_bull).
-func _source_item(effect):
-	var key = effect.get("tracking_key")
-	if key == null or key == "":
+# item_service.gd › get_consumable_to_drop: a kill that drops no consumable
+# rolls %Fruit drops (Fruit Basket, …) for a fruit. Value = the real chance
+# per standard kill. Only shown with %Fruit drops: at 0 it is always 0%.
+func _row_bonus_fruit(std: Dictionary):
+	var v: float = _effect_num(Keys.enemy_fruit_drops_hash)
+	if v == 0:
 		return null
-	var sources: Array = RunData.get_player_items(_p)
-	var character = RunData.get_player_character(_p)
-	if character != null:
-		sources.append(character)
-	for item in sources:
-		if item != null and item.get("my_id") == key:
-			return item
-	return null
-
-
-# --- Weapons ------------------------------------------------------------------------
-
-# One section per weapon + tier (identical copies merged, like the game's
-# ItemService.is_same_weapon). Ranged first, sorted by All hits / shot; then
-# melee, sorted by Damage / attack.
-func _weapon_sections() -> Array:
-	var groups := []   # { weapon, count }
-	for weapon in RunData.get_player_weapons(_p):
-		var found := false
-		for g in groups:
-			if ItemService.is_same_weapon(g.weapon, weapon):
-				g.count += 1
-				found = true
-				break
-		if not found:
-			groups.append({ weapon = weapon, count = 1 })
-
-	var ranged := []
-	var melee := []
-	for g in groups:
-		var stats = g.weapon.get_current_stats(_p)
-		if stats == null:
-			continue
-		if stats is MeleeWeaponStats:
-			melee.append(_melee_section(g.weapon, g.count, stats))
-		elif stats is RangedWeaponStats:
-			ranged.append(_ranged_section(g.weapon, g.count, stats))
-	ranged.sort_custom(self, "_sort_by_value")
-	melee.sort_custom(self, "_sort_by_value")
-	return ranged + melee
-
-
-func _sort_by_value(a: Dictionary, b: Dictionary) -> bool:
-	return a.sort_value > b.sort_value
-
-
-func _weapon_section(weapon, count: int, rows: Array, sort_value: float) -> Dictionary:
-	var tier_color := _tier_color(weapon.tier)
-	var parts := [["DAMAGE · ", Utils.SECONDARY_FONT_COLOR], [_weapon_name(weapon), tier_color]]
-	if count > 1:
-		parts.append([" %s%d" % [EPS_MULT, count], tier_color])
-	var background := ""
-	if weapon.is_cursed:
-		background = "curse"
-	elif weapon.is_meca:
-		background = "meca"
-	var key: String = "W:%s|%d|%s|%d" % [weapon.my_id, weapon.tier, background, count]
-	return { key = key, title_parts = parts, background = background, rows = rows, sort_value = sort_value }
-
-
-# player_projectile.gd › _on_Hitbox_hit_something / bounce / _on_Hitbox_critically_hit_something,
-# weapon_service.gd › _set_common_ranged_stats / set_projectile_effects
-func _ranged_section(weapon, count: int, stats) -> Dictionary:
-	var damage: int = stats.damage
-	var projectiles: int = int(max(1, stats.nb_projectiles))
-	var pierce: int = int(max(0, stats.piercing))
-	var bounce: int = int(max(0, stats.bounce))
-	var pierce_loss: float = stats.piercing_dmg_reduction
-	var bounce_loss: float = stats.bounce_dmg_reduction
-	var pierce_on_crit: int = _on_crit(weapon, Keys.pierce_on_crit_hash)
-	# Bounce on crit adds bounces even when can_bounce is off (player_projectile.gd).
-	var bounce_on_crit: int = _on_crit(weapon, Keys.bounce_on_crit_hash)
-	# A weapon that can't crit (e.g. Rocket Launcher, 0%) never gets the extras.
-	if stats.crit_chance <= 0:
-		pierce_on_crit = 0
-		bounce_on_crit = 0
-
-	# Best case: every bounce (first) and pierce (then) hits, every extra on crit happens.
-	var all_bounces: int = bounce + bounce_on_crit
-	var all_pierces: int = pierce + pierce_on_crit
-	var hits := _hits(damage, all_bounces, bounce_loss, all_pierces, pierce_loss)
-	var per_shot := 0
-	for h in hits:
-		per_shot += h
-	var total: int = per_shot * projectiles
-	var name_bb := _weapon_name_bbcode(weapon)
-
-	var rows := []
-	var row := _row("All hits / shot", str(total), EPS_WHITE, EPS_ICON_RANGED)
-	row.tip.formula = "best case: every bounce and pierce hits, and every possible extra on crit happens · all bounces first, then the pierces; each further hit = current damage × (1 − its loss), cut to a whole number, min 1 · × projectiles"
-	var sum_text := _hits_sum_text(hits, bounce, bounce_on_crit, pierce, pierce_on_crit)
-	if projectiles > 1:
-		row.tip.numbers = "%s: (%s) × %d projectiles = %d" % [name_bb, sum_text, projectiles, total]
-	else:
-		row.tip.numbers = "%s: %s = %d" % [name_bb, sum_text, total]
-	row.tip.lines.append("Weapon damage as in the weapon tooltip. Crit damage and burning not included.")
-	_add_flavor_lines(row, weapon)
-	rows.append(row)
-
-	if pierce > 0:
-		rows.append(_chain_row("Pierce", EPS_ICON_PIERCE, damage, pierce, pierce_loss, false, name_bb, stats))
-	if bounce > 0:
-		rows.append(_chain_row("Bounce", EPS_ICON_BOUNCE, damage, bounce, bounce_loss, true, name_bb, stats))
-	if pierce_on_crit > 0:
-		rows.append(_on_crit_row("Pierce on crit", pierce_on_crit, stats.crit_chance, name_bb, "pierce"))
-	if bounce_on_crit > 0:
-		rows.append(_on_crit_row("Bounce on crit", bounce_on_crit, stats.crit_chance, name_bb, "bounce"))
-	var explosion = _weapon_explosion_row(weapon, stats, damage, name_bb, false)
-	if explosion != null:
-		rows.append(explosion)
-	return _weapon_section(weapon, count, rows, total)
-
-
-# Damage of each hit: first hit, then bounces, then pierces.
-# Same expression as player_projectile.gd: the hitbox damage is an int, so
-# max(1, d − d × loss) is cut, not rounded.
-func _hits(damage: int, bounces: int, bounce_loss: float, pierces: int, pierce_loss: float) -> Array:
-	var hits := [damage]
-	var d: int = damage
-	for _i in bounces:
-		if d > 0:
-			d = int(max(1, d - (d * bounce_loss)))
-		hits.append(d)
-	for _i in pierces:
-		if d > 0:
-			d = int(max(1, d - (d * pierce_loss)))
-		hits.append(d)
-	return hits
-
-
-func _hits_sum_text(hits: Array, bounce: int, bounce_on_crit: int, pierce: int, pierce_on_crit: int) -> String:
-	var parts := [str(hits[0])]
-	var i := 1
-	var groups := [[bounce, "bounce"], [bounce_on_crit, "bounce on crit"], [pierce, "pierce"], [pierce_on_crit, "pierce on crit"]]
-	for g in groups:
-		var n: int = g[0]
-		if n <= 0:
-			continue
-		var values := hits.slice(i, i + n - 1)
-		i += n
-		var all_same := true
-		for v in values:
-			if v != values[0]:
-				all_same = false
-		if all_same and n > 1:
-			parts.append("%d × %d (%s)" % [values[0], n, g[1]])
-		else:
-			var strs := []
-			for v in values:
-				strs.append(str(v))
-			parts.append("%s (%s)" % [PoolStringArray(strs).join(" + "), g[1]])
-	return PoolStringArray(parts).join(" + ")
-
-
-func _chain_row(label: String, icon: String, damage: int, count: int, loss: float, is_bounce: bool, name_bb: String, stats) -> Dictionary:
-	var hits: Array
-	if is_bounce:
-		hits = _hits(damage, count, loss, 0, 0.0)
-	else:
-		hits = _hits(damage, 0, 0.0, count, loss)
-	var color: Color = EPS_WHITE
-	if loss < 0.5 - 0.0001:
-		color = _green
-	elif loss > 0.5 + 0.0001:
-		color = _red
-
-	var all_same := true
-	for h in hits:
-		if h != hits[0]:
-			all_same = false
-	var text: String
-	if all_same:
-		text = "%d %s %d" % [hits[0], EPS_MULT, count]
-	else:
-		var shown := []
-		for i in min(3, hits.size()):
-			shown.append(str(hits[i]))
-		if hits.size() > 3:
-			shown.append("…")
-		text = PoolStringArray(shown).join(" %s " % EPS_ARROW)
-
-	var row := _row(label, text, color, icon)
-	var stat_name: String = "Bounce damage" if is_bounce else "Piercing damage"
-	var what: String = "bounce" if is_bounce else "pierce"
-	row.tip.formula = "each %s: damage × (1 − the weapon's %s loss), cut to a whole number, min 1 · loss = weapon's own (most 50%%) − %s, 0–100%%" % [what, what, stat_name]
-	var stat: float = Utils.get_stat(Keys.bounce_damage_hash if is_bounce else Keys.piercing_damage_hash, _p)
-	row.tip.numbers = "%s: %d %s%s · %s" % [name_bb, count, what, "s" if count != 1 else "", _c("%s loss" % _pct(loss), color)]
-	if stat != 0:
-		row.tip.numbers += " (%s %s%%)" % [stat_name, _signed(stat)]
-	var all := []
-	for h in hits:
-		all.append(str(h))
-	row.tip.lines.append("All hits: %s" % PoolStringArray(all).join(", "))
-	if is_bounce:
-		row.tip.lines.append("A bounce flies to a random enemy, no range limit.")
-	else:
-		row.tip.lines.append("A pierce only hits if another enemy is in the line.")
+	var stat: float = clamp(v / 100.0, 0.0, 1.0)
+	var chance: float = (1.0 - std.consumable) * stat
+	var color: Color = _green if chance > 0 else EPS_WHITE
+	var row := _row("Bonus fruit / kill", _pct(chance), color, EPS_ICON_FRUIT)
+	row.scope = EPS_ROW_TEAM
+	row.note = "from %s%% Fruit drops" % _signed(v)
+	row.tip.formula = "(1 − consumable / kill) × %Fruit drops"
+	row.tip.numbers = "(1 − %s) × %s = %s" % [_pct(std.consumable), _pct(stat), _c(_pct(chance), color)]
+	row.tip.lines.append("Kills that drop no consumable get a second roll: %Fruit drops for a fruit.")
+	row.tip.lines.append("On top of Consumable / kill.")
 	return row
 
 
-func _on_crit_row(label: String, n: int, crit_chance: float, name_bb: String, what: String) -> Dictionary:
-	var chance: float = clamp(crit_chance, 0.0, 1.0)
-	var row := _row(label, "", _green, EPS_ICON_ON_CRIT)
-	# Crowd style: each number followed by what it is, small and gray.
-	row.value_parts = [
-		["+%d" % n, _green, false], [" /crit  ", EPS_GRAY, true],
-		[_pct(chance), _green, false], [" /hit", EPS_GRAY, true],
-	]
-	row.tip.formula = "each critical hit gives the bullet +1 %s, up to the count · count = player's %s on crit + the weapon's own" % [what, what.capitalize()]
-	row.tip.numbers = "%s: +%d · crit chance %s per hit" % [name_bb, n, _c(_pct(chance), _green)]
-	row.tip.lines.append("If it triggers: one more %s after the last one." % what)
-	row.tip.lines.append("Counted in All hits / shot as best case.")
-	return row
+# --- Consumables (standard enemy, solo only) ----------------------------------------------
 
-
-# Player's on-crit effect + the weapon's own (weapon_service.gd › set_projectile_effects).
-# Not calling set_projectile_effects itself: it changes the effects' values in place.
-func _on_crit(weapon, key_hash: int) -> int:
-	var n: int = int(max(0, _effect_num(key_hash)))
-	for effect in weapon.effects:
-		if effect != null and effect.get("key_hash") == key_hash:
-			n += int(effect.value)
-	return n
-
-
-# weapon_service.gd › init_melee_stats (Range ÷ 2), melee_weapon_stats.gd › get_cooldown_value,
-# melee_shooting_data.gd, melee_weapon_shooting_behavior.gd
-func _melee_section(weapon, count: int, stats) -> Dictionary:
-	var damage: int = stats.damage
-	var name_bb := _weapon_name_bbcode(weapon)
+# main.gd › spawn_consumables + item_service.gd › get_consumable_to_drop.
+# Co-op sums every player's Luck: team values.
+func _section_consumables() -> Dictionary:
+	var std := _drop_chances(_standard_enemy_stats())
+	var luck: float = Utils.get_stat(Keys.stat_luck_hash, _p) / 100.0
+	var crates := _crates_this_wave()
+	var crate_bonus: float = _effect_num(Keys.crate_chance_hash) / 100.0
+	var endless: bool = _is_endless_wave()
 	var rows := []
 
-	var row := _row("Damage / attack", str(damage), EPS_WHITE, EPS_ICON_MELEE)
-	row.tip.formula = "melee: the weapon's damage (as in its tooltip), dealt to every enemy the attack touches, no loss per enemy"
-	row.tip.numbers = "%s: %d per enemy" % [name_bb, damage]
-	_add_flavor_lines(row, weapon)
-	row.tip.lines.append("Life steal rolls on every enemy hit. Crits not included.")
+	var row := _row("Consumable / kill", _pct(std.consumable), _green, EPS_ICON_LUCK)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "min(1, enemy chance × (1 + Luck))" + (" ÷ (1 + endless)" if endless else "")
+	row.tip.numbers = "%s × (1 %s)%s = %s" % [
+		_pct(std.base), _plus_minus(luck), (" ÷ %s" % _f2(1.0 + _endless)) if endless else "", _c(_pct(std.consumable), _green)]
+	row.tip.lines.append("Standard enemy (Baby Alien, …). Elites, bosses and loot aliens always drop one.")
 	rows.append(row)
 
-	var range_stat: float = Utils.get_stat(Keys.stat_range_hash, _p)
-	var reach: int = stats.max_range
-	row = _row("Reach", str(reach), EPS_WHITE, EPS_ICON_RANGE)
-	row.tip.formula = "melee reach = weapon range + Range ÷ 2 (ranged weapons get the full Range)"
-	row.tip.numbers = "%s: %d + %s ÷ 2 = %d" % [name_bb, weapon.stats.max_range, _num(range_stat), reach]
-	rows.append(row)
-
-	var cycle: float = stats.get_cooldown_value(_p, 1.0)
-	var per_second: float = 1.0 / cycle if cycle > 0 else 0.0
-	row = _row("Attacks / s", _f2(per_second), EPS_WHITE, EPS_ICON_ATTACK_SPEED)
-	if stats.is_animation_driven():
-		row.tip.formula = "1 ÷ (attack animation + cooldown)"
-		row.tip.numbers = "%s: %s s + %d frames = %s s → %s / s" % [name_bb, _f2(stats.attack_duration), stats.cooldown, _f2(cycle), _f2(per_second)]
+	row = _row("Crate share", _pct(min(1.0, std.share)), _green, EPS_ICON_CRATE)
+	row.scope = EPS_ROW_TEAM
+	if _in_wave:
+		row.note = "of those consumables · %d crate%s this wave" % [crates, "" if crates == 1 else "s"]
 	else:
-		row.tip.formula = "1 ÷ (attack time + cooldown) · attack time grows with reach, shrinks with Attack speed"
-		row.tip.numbers = "%s: attack %s s + cooldown %d frames (%s s) = %s s → %s / s" % [
-			name_bb, _f2(cycle - stats.cooldown / 60.0), stats.cooldown, _f2(stats.cooldown / 60.0), _f2(cycle), _f2(per_second)]
-		# attack_type is not copied by init_melee_stats: read it from the base stats.
-		var thrust: bool = weapon.stats.attack_type == MeleeWeaponStats.AttackType.THRUST
-		if stats.alternate_attack_type:
-			row.tip.lines.append("Alternates thrust and sweep.")
-		if thrust or stats.alternate_attack_type:
-			row.tip.lines.append("Thrust: always stabs to full reach, so more reach = slower stabs.")
-		if not thrust or stats.alternate_attack_type:
-			row.tip.lines.append("Sweep: swings at the enemy's distance, but at least %d (or the full reach if shorter). Shown: full reach." % MeleeWeaponShootingBehavior.MIN_SWEEP_DISTANCE)
-	row.tip.lines.append("The cooldown doesn't count down while the weapon attacks; the game adds a small random jitter per attack.")
+		row.note = "of those consumables"
+	row.tip.formula = "enemy chance × (1 + Luck) ÷ (1 + crates this wave) × (1 + %Crate chance)"
+	row.tip.numbers = "%s × (1 %s) ÷ (1 + %d) × (1 + %s) = %s" % [
+		_pct(std.item), _plus_minus(luck), crates, _num(crate_bonus), _c(_pct(std.share), _green)]
+	row.tip.lines.append("Otherwise the consumable is a fruit.")
 	rows.append(row)
 
-	var per_attack: int = damage * EPS_CROWD
-	var crowd_ps: float = per_attack * per_second
-	row = _row("Crowd", "", EPS_WHITE, EPS_ICON_MELEE)
-	row.value_parts = [
-		[str(per_attack), EPS_WHITE, false], [" /attack  ", EPS_GRAY, true],
-		[str(int(round(crowd_ps))), EPS_WHITE, false], [" /s", EPS_GRAY, true],
-	]
-	row.tip.formula = "damage against a crowd of %d enemies · /attack = Damage / attack × %d · /s = that × Attacks / s" % [EPS_CROWD, EPS_CROWD]
-	row.tip.numbers = "%s: %d × %d = %d per attack · %d × %s attacks/s = %d per second" % [
-		name_bb, damage, EPS_CROWD, per_attack, per_attack, _f2(per_second), int(round(crowd_ps))]
-	row.tip.lines.append("The game has no limit on enemies per melee attack: every enemy the attack touches is hit once.")
-	row.tip.lines.append("How many really get hit depends on the crowd: a thrust hits a line, a sweep an arc.")
-	row.tip.lines.append("%d is a fixed example, not a game value." % EPS_CROWD)
+	row = _row("Crate / kill", _pct(std.crate), _green, EPS_ICON_CRATE)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "consumable / kill × crate share"
+	row.tip.numbers = "%s × %s = %s" % [_pct(std.consumable), _pct(min(1.0, std.share)), _c(_pct(std.crate), _green)]
+	row.tip.lines.append("Falls with each crate dropped this wave.")
 	rows.append(row)
 
-	var explosion = _weapon_explosion_row(weapon, stats, damage, name_bb, true)
-	if explosion != null:
-		rows.append(explosion)
-	return _weapon_section(weapon, count, rows, damage)
+	var fruit = _row_bonus_fruit(std)
+	if fruit != null:
+		rows.append(fruit)
+
+	return _section("CONSUMABLES · STANDARD ENEMY", rows)
 
 
-# The weapon's ExplodingEffect, or null.
-func _weapon_exploding_effect(weapon):
-	for effect in weapon.effects:
-		if effect is ExplodingEffect:
-			return effect
-	return null
+# Returns { base, item, consumable, share, crate } as fractions (one player).
+func _drop_chances(stats) -> Dictionary:
+	var base := 1.0
+	var item := 1.0
+	var always := false
+	if stats != null:
+		base = float(stats.get("base_drop_chance"))
+		item = float(stats.get("item_drop_chance"))
+		always = bool(stats.get("always_drop_consumables"))
+	var luck: float = Utils.get_stat(Keys.stat_luck_hash, _p) / 100.0
+	var consumable: float = min(1.0, base * (1.0 + luck))
+	if _is_endless_wave():
+		consumable /= (1.0 + _endless)
+	var share: float = (item * (1.0 + luck)) / (1.0 + _crates_this_wave())
+	share += share * (_effect_num(Keys.crate_chance_hash) / 100.0)
+	if always and item >= 1.0 and _wave <= RunData.nb_of_waves:
+		share = 1.0
+	if always:
+		consumable = 1.0
+	return {
+		base = base, item = item, consumable = consumable, share = share,
+		crate = consumable * min(1.0, share),
+	}
 
 
-# weapon.gd › _on_Hitbox_hit_something (melee), unit.gd › take_damage (projectiles),
-# weapon_service.gd › explode / init_base_stats (is_exploding), player_explosion.gd › set_area
-func _weapon_explosion_row(weapon, stats, damage: int, name_bb: String, melee: bool):
-	var effect = _weapon_exploding_effect(weapon)
-	if effect == null:
+func _standard_enemy_stats():
+	if not ResourceLoader.exists(EPS_STANDARD_ENEMY_STATS):
 		return null
-	var chance: float = clamp(effect.chance, 0.0, 1.0)
-	var row := _row("Explosion", "", EPS_WHITE, EPS_ICON_DYNAMITE)
-	row.value_parts = [
-		[str(damage), EPS_WHITE, false], [" /blast  ", EPS_GRAY, true],
-		[_pct(chance), EPS_WHITE, false], [" /hit", EPS_GRAY, true],
-	]
-	var size: float = max(0.1, effect.scale * _size_mult)
-	if melee:
-		row.tip.formula = "every enemy the attack touches rolls the chance: blast damage = the attack's damage"
-	else:
-		row.tip.formula = "every hit can explode: blast damage = that hit's damage · chance and base size from the weapon"
-	row.tip.numbers = "%s: %d per blast · %s per hit · size %s × %s = %s" % [
-		name_bb, damage, _pct(chance), _f2(effect.scale), _f2(_size_mult), _f2(size)]
-	if melee:
-		row.tip.lines.append("The blast skips the enemy that was hit; it damages the ones around it.")
-	else:
-		row.tip.lines.append("The enemy that was hit takes the hit and the blast; every other enemy in the blast takes the blast.")
-		row.tip.lines.append("With pierce / bounce every further hit can explode too, with that hit's lower damage. Not counted in All hits / shot.")
-	var bonus: float = Utils.get_stat(Keys.explosion_damage_hash, _p)
-	if bonus != 0:
-		row.tip.lines.append("Explosion damage %s%% also raises this weapon's normal hits: the game adds it to the whole weapon's damage." % _signed(bonus))
-	row.tip.lines.append("The blast rolls its own crit (same crit chance and damage).")
+	return load(EPS_STANDARD_ENEMY_STATS)
+
+
+# --- Enemies (solo only) ----------------------------------------------------------------
+
+func _section_enemies() -> Dictionary:
+	var rows := [_row_enemy_count(), _row_enemy_scaling(true), _row_enemy_scaling(false), _row_trees(), _row_map_size()]
+	return _section("ENEMIES", rows)
+
+
+# entity_spawner.gd › on_group_spawn_timing_reached
+func _row_enemy_count() -> Dictionary:
+	var v: float = _effect_num(Keys.number_of_enemies_hash)
+	var total: float = 1.0 + v / 100.0
+	var color := _col_mult(total, false)
+	var row := _row("Enemy count", EPS_MULT + _f2(total), color, EPS_ICON_BABY_ALIEN)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "1 + %Enemies"
+	row.tip.numbers = "1 + %s = %s" % [_num(v / 100.0), _c(EPS_MULT + _f2(total), color)]
+	row.tip.lines.append("At least 1 enemy per spawn group. Loot alien groups don't change.")
 	return row
 
 
-# Cursed / meca: their boosts are already in weapon.stats
-# (dlc_1_data.gd › _boost_weapon_stats_damage, dlc_2_data.gd › _boost_evolved_weapon_stats).
-func _add_flavor_lines(row: Dictionary, weapon) -> void:
-	if weapon.is_cursed:
-		var factor = weapon.get("curse_factor")
-		if factor != null and float(factor) > 0:
-			row.tip.lines.append("Cursed +%s (purple flame behind the section): damage and scaling raised, already in all numbers." % _pct(float(factor)))
+# entity_service.gd › get_final_enemy_health / get_final_enemy_damage (one player)
+func _row_enemy_scaling(health: bool) -> Dictionary:
+	var stat_key: int = Keys.enemy_health_hash if health else Keys.enemy_damage_hash
+	var danger_key: int = Keys.danger_enemy_health_hash if health else Keys.danger_enemy_damage_hash
+	var access_key: String = "health" if health else "damage"
+	var stat_name: String = "%Enemy HP" if health else "%Enemy damage"
+
+	var sum: float = Utils.get_stat(stat_key, _p)
+	var effects: float = max(0.01, 1.0 + sum / 100.0)
+	var danger: float = max(0.01, 1.0 + _effect_num(danger_key) / 100.0)
+	var access: float = float(RunData.current_run_accessibility_settings.get(access_key, 1.0))
+
+	# Game 1.2.0.5+: the curse factor only counts with Curse on for the run.
+	var curse_on: bool = _system_active(EPS_SYSTEM_CURSE)
+	var curse: float = Utils.get_stat(Keys.stat_curse_hash, _p)
+	var curse_factor := 0.0
+	if curse_on and curse > 0:
+		curse_factor = sqrt(curse) / (10.0 if health else 25.0)
+	var endless: float
+	if health:
+		endless = max(0.01, 1.0 + (_endless * 2.25) * (1.0 + curse_factor))
+	else:
+		endless = max(0.01, 1.0 + (_endless * (1.0 + curse_factor)))
+
+	var total: float = danger * access * effects * endless
+	var color := _col_mult(total, false)
+	var row := _row("Enemy HP" if health else "Enemy damage", EPS_MULT + _f2(total), color, EPS_ICON_MAX_HP if health else EPS_ICON_DAMAGE)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "(1 + %s) × danger × accessibility × endless" % stat_name
+	row.tip.numbers = "(1 + %s) × %s × %s × %s = %s" % [
+		_num(sum / 100.0), _f2(danger), _f2(access), _f2(endless), _c(EPS_MULT + _f2(total), color)]
+	if _endless > 0:
+		if not curse_on:
+			row.tip.lines.append("Endless: 1 + %s%s = %s" % [_f2(_endless), " × 2.25" if health else "", _f2(endless)])
+		elif health:
+			row.tip.lines.append("Endless: 1 + %s × 2.25 × (1 + √curse ÷ 10) = %s" % [_f2(_endless), _f2(endless)])
 		else:
-			row.tip.lines.append("Cursed (purple flame behind the section): its boosts are already in all numbers.")
-	elif weapon.is_meca:
-		var power = weapon.get("meca_power")
-		var text := "Meca (blue circuit behind the section)"
-		if power != null and int(power) > 0:
-			text += ", meca power %d" % int(power)
-		row.tip.lines.append(text + ": its boosts are already in all numbers.")
+			row.tip.lines.append("Endless: 1 + %s × (1 + √curse ÷ 25) = %s" % [_f2(_endless), _f2(endless)])
+	row.tip.lines.append("Multiplies every enemy's base %s for this wave." % ("HP" if health else "damage"))
+	return row
 
 
-# --- Weapon names -----------------------------------------------------------------------
+# entity_spawner.gd › on_group_spawn_timing_reached (NEUTRAL units)
+func _row_trees() -> Dictionary:
+	var v: int = int(_effect_num(Keys.trees_hash))
+	var row := _row("Trees", _signed(v), _col_sign(v), EPS_ICON_TREE)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "+ Trees per tree spawn group"
+	row.tip.numbers = "%s trees per group" % _signed(v)
+	return row
 
-# tr(name) + tier number (ItemService.get_tier_number: II–IV; I is ours).
-func _weapon_name(weapon) -> String:
-	var number: String = ItemService.get_tier_number(weapon.tier)
-	if number == "":
-		number = "I"
-	return "%s %s" % [tr(weapon.name).to_upper(), number]
+
+# main.gd › _ready (map_size_coef, MIN_MAP_SIZE)
+func _row_map_size() -> Dictionary:
+	var v: float = _effect_num(Keys.map_size_hash)
+	var coef: float = 1 + (v / 100.0)
+	var min_size: int = int(_script_const(EPS_MAIN_SCRIPT, "MIN_MAP_SIZE", 12))
+	var row := _row("Map size", EPS_MULT + _f2(coef), EPS_WHITE, EPS_ICON_MAP)
+	row.scope = EPS_ROW_TEAM
+	row.tip.formula = "(1 + %%Map size), at least %d tiles per side" % min_size
+	var zone = ZoneService.get_zone_data(RunData.current_zone)
+	if zone != null:
+		var w: int = int(max(min_size, zone.width * coef))
+		var h: int = int(max(min_size, zone.height * coef))
+		row.tip.numbers = "(1 + %s) = %s → %d × %d tiles (base %d × %d)" % [_num(v / 100.0), _f2(coef), w, h, zone.width, zone.height]
+	else:
+		row.tip.numbers = "(1 + %s) = %s" % [_num(v / 100.0), _f2(coef)]
+	return row
 
 
+# --- Names, tiers ---------------------------------------------------------------------
+
+# tr(name) + tier number (ItemService.get_tier_number: II–IV; I is ours), in
+# the tier color.
 func _weapon_name_bbcode(weapon) -> String:
 	var number: String = ItemService.get_tier_number(weapon.tier)
 	if number == "":
@@ -1128,6 +946,20 @@ func _find_main():
 	return null
 
 
+# main.gd › _items_spawned_this_wave (crates dropped this wave; 0 between waves).
+func _crates_this_wave() -> int:
+	var main = _find_main()
+	if main != null and _in_wave:
+		var v = main.get("_items_spawned_this_wave")
+		if v != null:
+			return int(v)
+	return 0
+
+
+func _is_endless_wave() -> bool:
+	return _wave > RunData.nb_of_waves
+
+
 # Player effect as a number with a default, so a key a DLC adds never breaks the tab.
 func _effect_num(key: int) -> float:
 	var effects: Dictionary = RunData.get_player_effects(_p)
@@ -1144,8 +976,18 @@ func _read_colors() -> void:
 	_mutant_color = Utils.get_evolution_color(-1.0)
 
 
+# Curse / Evolution on for THIS run: the Item Sets switches as they were when
+# the run started (saved with the run), not the menu selection.
+func _system_active(system: String) -> bool:
+	var run_stats = RunData.get("active_dlc_stats")   # game 1.2.0.5+
+	if run_stats is Array:
+		return run_stats.has(system)                  # [] = both switches off
+	# Game 1.2.0.4: no switch, the DLC decides.
+	return _has_dlc(EPS_DLC_CURSE if system == EPS_SYSTEM_CURSE else EPS_DLC_EVOLUTION)
+
+
+# DLC active for the run. On 1.2.0.5+ only the fallback of _system_active().
 func _has_dlc(id: String) -> bool:
-	# TODO 1.2.0.5: also check the per-system toggle (see CLAUDE.md › Open items).
 	var ids = RunData.get("active_update_data_ids")
 	if ids is Array and not ids.empty():
 		return id in ids
@@ -1256,3 +1098,8 @@ func _num(value) -> String:
 func _signed(value) -> String:
 	var s := _num(value)
 	return ("+" + s) if float(value) > 0 else s
+
+
+# "+ 0.5" / "− 0.5" for "(1 ± x)" in tooltips.
+func _plus_minus(value: float) -> String:
+	return ("− " + _num(abs(value))) if value < 0 else ("+ " + _num(value))
